@@ -631,7 +631,9 @@ class Graph:
             
             # Current edge not already in edge list, active at both sides
             
-            if not visited[curr_edge_idx] and active[curr_vert] in (curr_edge_idx, self._num_edges):
+            if not visited[curr_edge_idx] and active[start_vert] in (curr_edge_idx, self._num_edges) \
+                and active[curr_vert] in (curr_edge_idx, self._num_edges):
+                    
                 visited[curr_edge_idx] = True
                 
                 # Queue edge CCW to current edge at starting vertex
@@ -656,6 +658,12 @@ class Graph:
                 # Make CCW edge to current edge at current vertex next in line
                 
                 next_edge_idx = get_ccw_edge(curr_edge_idx, curr_vert)
+            
+                if not visited[next_edge_idx]:
+                    active[curr_vert] = next_edge_idx
+                else:
+                    active[curr_vert] = self._num_edges
+                    
                 start_vert = curr_vert
                 curr_vert = get_other_vert(next_edge_idx, curr_vert)
                 curr_edge_idx = next_edge_idx
@@ -664,12 +672,12 @@ class Graph:
             # there, or else not active at current vertex
             
             else:
+
+                # Defer unvisited edges without changing active restrictions
+        
                 if not visited[curr_edge_idx]:
                     queue.append((curr_edge_idx, start_vert, curr_vert))
-                    active[curr_vert] = curr_edge_idx
-                else:
-                    active[curr_vert] = self._num_edges
-                    
+        
                 curr_edge_idx, start_vert, curr_vert = queue.popleft()
                         
         # Ordering complete -- put new edge list into self._edge_list, and
@@ -677,6 +685,17 @@ class Graph:
         
         self._edge_list[:self._num_edges] = new_edge_list
         self._vert_cyc_order[:self._num_vert] = edge_perm[self._vert_cyc_order[:self._num_vert]]
+        
+        # Cyclically rotate each vertex cyclic order so that the smallest edge
+        # index appears first, then check that the indices increase from "left"
+        # to "right"
+        
+        for vert_idx in range(self._num_vert):
+            cycle = self._vert_cyc_order[vert_idx]
+            self._vert_cyc_order[vert_idx] = np.roll(cycle, -int(np.argmin(cycle)))
+            
+        assert np.all(np.diff(self._vert_cyc_order[:self._num_vert].astype(int), \
+            axis = 1) > 0)
         
         # Return edge permutation giving old edge list idx at each new idx
         
@@ -1886,102 +1905,152 @@ class Graph:
     def pachner13(self, vert_idx):
         r"""
             Perform a Pachner 1-3 move at a specified vertex.
-            
+        
             Replace the vertex by a triangular face, reconnecting
             its three incident edges to the vertices of the triangle.
-            
+        
             The graph is modified in place.
-            
+        
             Parameters
             ----------
             vert_idx : int
                 Zero-based index of the vertex to expand.
-            
+        
             Returns
             -------
-            tuple of int
+            new_edges : tuple of int
                 Zero-based indices of the three newly created edges,
-                in their order in the updated edge list.
-            
+                in increasing order in the updated edge list.
+        
+            move_inj : numpy.ndarray
+                Signed integer array of shape $(|E|,)$, where
+                $|E|$ denotes the original edge count.
+        
+                Entry `move_inj[e]` gives the signed one-based index
+                of the image of original edge `e` in the updated graph.
+        
             Raises
             ------
             ValueError
-                If the move would exceed the graph's `max_num_vert`
-                storage limit.
-            
+                If the vertex index is out of range, or the move would
+                exceed the graph's `max_num_vert` storage limit.
+        
             Notes
             -----
             The move changes the graph sizes according to
-            
+        
             $$
             (|V|, |E|, |F|)
             \longmapsto
             (|V|+2, |E|+3, |F|+1).
             $$
-            
+        
             The original vertex is retained, and two new vertices
             are appended to the vertex list.
-            
-            The indices of all existing edges are preserved.
-            The three new edges are appended at indices
-            $|E|$, $|E|+1$, and $|E|+2$, where $|E|$
-            is the original edge count.
-            
+        
+            The three new edges are inserted into the edge list
+            to preserve the implicit cyclic-order convention.
+            The relative ordering of all existing edges is preserved,
+            although their numerical indices may change.
+        
+            The returned signed injection uses one-based labels.
+            For an original zero-based edge index $e$,
+        
+            $$
+            q[e] = s_e(j+1),
+            $$
+        
+            where $j$ is its index after the move and
+            $s_e = \pm 1$ records any reversal of its
+            reference direction.
+        
+            The absolute values of the injection entries are distinct.
+            Their corresponding edge indices, together with
+            `new_edges`, partition the updated edge list.
+        
             Face information is invalidated and recalculated when
             subsequently requested.
-            
+        
             The method does not assign orientation or parity
-            decorations to the new edges.
-            
-            Consequently, existing edge decorations retain
-            their edge indices, while the new edges require
-            additional decoration values.
-            
-            Existing edge indices are preserved, but changes
-            in reference direction may require updating their
-            orientation bits.
-            
+            decorations to the new edges. Existing decorations
+            may be transported using the signed injection, while
+            the three new edges require additional decoration values.
+        
             Examples
             --------
-            Expand vertex 0 of a triangular prism:
-            
-            >>> G = Graph.create_prism(3)
-            >>> new_edges = G.pachner13(0)
+            Expand vertex 0 of a tetrahedral graph:
+        
+            >>> G = Graph.create_tet()
+            >>> new_edges, move_inj = G.pachner13(0)
             >>> new_edges
-            (9, 10, 11)
-            >>> G.num_vert
-            8
+            (1, 4, 6)
+            >>> move_inj.tolist()
+            [1, 3, -4, -6, 8, 9]
+            >>> G.num_vert, G.num_edges, G.num_faces
+            (6, 9, 5)
+        
+            See Also
+            --------
+            pachner31 : Contract a triangular cycle.
+            pachner22 : Perform a Pachner 2-2 move.
         """
         
         if (self._num_vert + 2) > self._max_num_vert:
             raise ValueError('Pachner 1-3 move exceeds max_num_vert value')
+            
+        if not 0 <= vert_idx < self._num_vert:
+            raise ValueError(f'Vertex index needs to be between 0 and {self._num_vert - 1}')
         
         # Get incident edges to vertex, write new edge lists by including new
         # vertices, maintaining start < end format for each edge
         
-        edge_aaa, edge_bbb, edge_ccc = self._vert_cyc_order[vert_idx]
+        edge_aaa, edge_bbb, edge_ccc = map(int, self._vert_cyc_order[vert_idx])
+        assert edge_aaa < edge_bbb < edge_ccc
+        
+        # Place new edges into edge list to maintain implicit ordering; place
+        # new edges i, j, k in between old edges a, b, c such that indices are
+        # a < i < b < j < c < k
+        
+        old_idx = np.arange(self._num_edges)
+        new_idx = old_idx + np.searchsorted((edge_aaa, edge_bbb, edge_ccc), old_idx)
+        
+        edge_iii, edge_jjj, edge_kkk = edge_aaa + 1, edge_bbb + 2, edge_ccc + 3
+        
+        # Create signed injection for edge indices
+        
+        move_inj = (new_idx + 1).astype(np.int8)
+        
+        # Update new edges, along with signed injection
         
         if self._edge_list[edge_bbb, 0] == vert_idx:
             self._edge_list[edge_bbb] = [self._edge_list[edge_bbb, 1], self._num_vert]
+            move_inj[edge_bbb] *= -1
         else:
             self._edge_list[edge_bbb, 1] = self._num_vert
             
         if self._edge_list[edge_ccc, 0] == vert_idx:
             self._edge_list[edge_ccc] = [self._edge_list[edge_ccc, 1], self._num_vert + 1]
+            move_inj[edge_ccc] *= -1
         else:
             self._edge_list[edge_ccc, 1] = self._num_vert + 1
         
-        # Create two new vertices, add them to end of edge list and vertex
-        # cyclic order list. Note this means the remaining vertex, edge labels
-        # remain in place in the edge list and vertex cyclic orders.
+        # Update edge indices
         
-        self._edge_list[self._num_edges] = [vert_idx, self._num_vert]
-        self._edge_list[self._num_edges + 1] = [vert_idx, self._num_vert + 1]
-        self._edge_list[self._num_edges + 2] = [self._num_vert, self._num_vert + 1]
+        old_edges = self._edge_list[:self.num_edges].copy()
+        self._edge_list[new_idx] = old_edges
         
-        self._vert_cyc_order[vert_idx] = [edge_aaa, self._num_edges, self._num_edges + 1]
-        self._vert_cyc_order[self._num_vert] = [self._num_edges, edge_bbb, self._num_edges + 2]
-        self._vert_cyc_order[self._num_vert + 1] = [self._num_edges + 1, self._num_edges + 2, edge_ccc]
+        self._edge_list[edge_iii] = [vert_idx, self._num_vert]
+        self._edge_list[edge_jjj] = [self._num_vert, self._num_vert + 1]
+        self._edge_list[edge_kkk] = [vert_idx, self._num_vert + 1]
+        
+        # Update vertex cyclic orders using new edge indices, and overwrite
+        # those for vertex used in move
+        
+        self._vert_cyc_order[:self._num_vert] = new_idx[self._vert_cyc_order[:self._num_vert]]
+        
+        self._vert_cyc_order[vert_idx] = [new_idx[edge_aaa], edge_iii, edge_kkk]
+        self._vert_cyc_order[self._num_vert] = [edge_iii, new_idx[edge_bbb], edge_jjj]
+        self._vert_cyc_order[self._num_vert + 1] = [edge_jjj, new_idx[edge_ccc], edge_kkk]
         
         # Change vertex, edge numbers
         
@@ -1995,12 +2064,10 @@ class Graph:
         if self._num_faces is not None:
             self._num_faces += 1
             
-        # This move always succeeds, and the original edges remain in place in
-        # the edge list. The new edges are added to the end as the last three,
-        # and the last two vertices in the vertex cyclic order are the new
-        # vertices.
+        # Return edge indices for new edges, along with signed injection giving
+        # how the original edges are moved in the graph edge list
         
-        return self._num_edges - 3, self._num_edges - 2, self._num_edges - 1
+        return (edge_iii, edge_jjj, edge_kkk), move_inj
     
     #-------------------------------------------------------------------------#
     

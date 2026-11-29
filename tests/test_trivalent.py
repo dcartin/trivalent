@@ -197,6 +197,42 @@ class TestTrivalent(unittest.TestCase):
         
         self.assertEqual(G, H)
 
+    #-------------------------------------------------------------------------#
+
+    def test_pachner13_injection(self):
+
+        G = Graph.create_tet()
+        old_num_edges = G.num_edges
+    
+        new_edges, move_inj = G.pachner13(0)
+        
+        self.assertEqual(new_edges, (1, 4, 6))
+    
+        np.testing.assert_array_equal(
+            move_inj,
+            np.array([1, 3, -4, -6, 8, 9], dtype=np.int8)
+        )
+    
+        transported = set(np.abs(move_inj).astype(int) - 1)
+        created = set(new_edges)
+    
+        self.assertEqual(len(move_inj), old_num_edges)
+        self.assertEqual(len(transported), old_num_edges)
+        self.assertEqual(len(created), 3)
+    
+        self.assertTrue(transported.isdisjoint(created))
+        self.assertEqual(
+            transported | created,
+            set(range(G.num_edges))
+        )
+    
+        # Verify consistency of implicit embedding
+        H = Graph(G.edge_list)
+    
+        self.assertEqual(G, H)
+        self.assertEqual(G.num_faces, 5)
+        self.assertEqual(sorted(G.face_size_list), [3, 3, 4, 4, 4])
+
     #=========================================================================#
     # 2-2 move
     #=========================================================================#
@@ -487,18 +523,45 @@ class TestTrivalent(unittest.TestCase):
     def test_pachner13_31_Involution(self, data_tuple):
     
         n, G, tgtIdx = data_tuple
-        
-        # Perform 1-3 move, then 3-1 move on resulting 3-cycle
-        
-        G.pachner31(G.pachner13(tgtIdx))
-        
-        # Check values of |V|, |E|, |F| after move, isomorphism with n-prism
-        
+    
+        old_num_edges = G.num_edges
+    
+        # Perform 1-3 move
+    
+        new_edges, move_inj = G.pachner13(tgtIdx)
+    
+        # Verify signed injection
+    
+        transported = set(np.abs(move_inj).astype(int) - 1)
+        created = set(new_edges)
+    
+        self.assertEqual(move_inj.shape, (old_num_edges,))
+        self.assertEqual(move_inj.dtype, np.dtype(np.int8))
+        self.assertEqual(len(transported), old_num_edges)
+        self.assertEqual(len(created), 3)
+    
+        self.assertTrue(transported.isdisjoint(created))
+        self.assertEqual(
+            transported | created,
+            set(range(G.num_edges))
+        )
+    
+        # Verify consistency of implicit embedding
+    
+        self.assertEqual(G, Graph(G.edge_list))
+    
+        # Perform inverse 3-1 move
+    
+        G.pachner31(new_edges)
+    
+        # Check graph invariants and isomorphism
+    
         self.assertEqual(G.num_vert, 2 * n)
         self.assertEqual(G.num_edges, 3 * n)
         self.assertEqual(G.num_faces, n + 2)
-        
+    
         self.assertTrue(G == Graph.create_prism(n))
+
 
     #-------------------------------------------------------------------------#
     
