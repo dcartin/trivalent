@@ -2528,6 +2528,45 @@ class Graph:
     #-------------------------------------------------------------------------#
     # Library of standard graph families
     #-------------------------------------------------------------------------#
+        
+    @classmethod
+    def create_tet(cls):
+        r"""
+            Construct a tetrahedral graph with its standard planar embedding.
+    
+            Returns
+            -------
+            Graph
+                A new Graph instance representing the tetrahedral graph.
+    
+            Notes
+            -----
+            The tetrahedral graph is the complete graph $K_4$. It is
+            planar, 3-regular, and 3-connected, with
+    
+            $$
+            |V| = 4, \qquad |E| = 6, \qquad |F| = 4.
+            $$
+    
+            All four faces are triangular, and the graph is self-dual.
+    
+            The vertex cyclic orders are determined by the
+            implicitly ordered edge list.
+    
+            The tetrahedral graph is the smallest simple trivalent
+            graph and can serve as the seed for enumerating
+            3-connected planar trivalent graphs using Pachner moves.
+    
+            Examples
+            --------
+            >>> G = Graph.create_tet()
+            >>> G.num_vert, G.num_edges, G.num_faces
+            (4, 6, 4)
+        """
+    
+        return cls([[0, 1], [1, 2], [0, 3], [0, 2], [1, 3], [2, 3]])
+    
+    #-------------------------------------------------------------------------#
     
     @classmethod
     def create_prism(cls, N):
