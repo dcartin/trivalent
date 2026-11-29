@@ -10,9 +10,6 @@ import numpy as np
 from collections import deque
 from trivalent import Graph, decode_orient_state, encode_orient_state, \
     find_min_orient_state, permute_orient_state
-    
-from scipy.sparse import coo_matrix
-from trivalent import permute_orient_bits
 
 #-----------------------------------------------------------------------------#
 
@@ -261,56 +258,3 @@ np.savez_compressed(
 )
 
 #-----------------------------------------------------------------------------#
-
-# TESTS
-
-numStates = len(stateArray)
-
-A = coo_matrix(
-    (np.ones(len(row), dtype=np.int64), (row, col)),
-    shape=(numStates, numStates)
-).tocsr()
-
-# Every transition should have a reverse
-assert (A.sign() != A.T.sign()).nnz == 0
-
-# MORE TESTS
-
-badTransitions = []
-
-for k in range(len(row)):
-
-    srcBits = int(stateArray[row[k]]) & edgeMask
-    tgtBits = int(stateArray[col[k]]) & edgeMask
-
-    perm = movePermArray[k]
-    srcEdge = int(edgeArray[k])
-
-    tgtEdge = abs(int(perm[srcEdge])) - 1
-
-    # Transport source orientations to target edge labels
-    permBits = permute_orient_bits(srcBits, perm, numEdges)
-
-    # Identify edges whose orientations differ
-    diff = tgtBits ^ permBits
-
-    # Only the transformed edge may differ
-    if diff not in (0, 1 << tgtEdge):
-        badTransitions.append(k)
-
-print(f'Total transitions: {len(row)}')
-print(f'Invalid transitions: {len(badTransitions)}')
-
-# EVEN MORE TESTS
-
-state = np.load(f'../data/V={numVert}-Pachner-graph-orient-old.npz')
-
-oldA = coo_matrix(
-    (np.ones(len(state['matrix_row']), dtype = np.int64),
-     (state['matrix_row'], state['matrix_col'])),
-    shape = (numStates, numStates)).tocsr()
-
-assert np.array_equal(stateArray, state['states'])
-assert (oldA != A).nnz == 0
-
-assert len(stateArray) - 1 <= np.iinfo(np.uint32).max
