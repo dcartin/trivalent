@@ -117,7 +117,7 @@ while numVert < maxNumVert:
                     srcEdgeIdx.append(edgeIdx)
                     cntr += 1
                     tgtGraphList.append(graphNum)
-                    movePermList.append(movePerm)
+                    movePermList.append(totalPerm)
                     
                     if edgeIdx in edgeSiteList:
                         col.append(graphNum)
