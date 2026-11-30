@@ -10,6 +10,9 @@ import numpy as np
 from collections import deque
 from trivalent import Graph, decode_orient_state, encode_orient_state, \
     find_min_orient_state, permute_orient_state
+        
+from scipy.sparse import coo_matrix
+from trivalent import permute_orient_bits
 
 #-----------------------------------------------------------------------------#
 
@@ -35,9 +38,25 @@ def compose_signed_perm(perm_A, perm_B):
    
 #-----------------------------------------------------------------------------#
 
+def checkNSS(orientBits, edgeList):
+
+    outDeg = np.zeros(numVert, dtype=np.int8)
+    orientBits = int(orientBits)
+
+    for edgeIdx, (u, v) in enumerate(edgeList):
+
+        if (orientBits >> edgeIdx) & 1:
+            outDeg[u] += 1
+        else:
+            outDeg[v] += 1
+
+    return np.all((outDeg == 1) | (outDeg == 2))
+   
+#-----------------------------------------------------------------------------#
+
 # Initialization
 
-numVert = 14
+numVert = 12
 numEdges = 3 * numVert // 2
 
 edgeMask = (1 << numEdges) - 1
@@ -62,10 +81,16 @@ movePermList = data['move_perm']
 
 #-----------------------------------------------------------------------------#
 
-# Read in information about all possible 2-2 moves
-
 pachnerDict = {}
 numGraph = len(graphList)
+
+# Check capacity of encoded states
+
+assert numVert >= 6 and numVert % 2 == 0
+assert 0 < numEdges <= 64
+assert numGraph <= (1 << (64 - numEdges))
+
+# Read in information about all possible 2-2 moves
 
 for graphNum in range(numGraph):
     pachnerDict[graphNum] = {}
@@ -94,6 +119,9 @@ for graphNum in range(numGraph):
                 endEdgeInfo.append((edgeLabel, 1))
             elif v == end:
                 endEdgeInfo.append((edgeLabel, 0))
+                
+        assert len(startEdgeInfo) == 2
+        assert len(endEdgeInfo) == 2
 
         # Put needed information into dict labeled with graph id, init edge idx
     
@@ -117,6 +145,9 @@ for graphNum, edgeList in enumerate(graphList):
     
     if isinstance(edgeMap, np.ndarray):
         break
+
+else:
+    raise ValueError("Prism graph not found in base graph list")
 
 # Create list of edge orientations so they point as 2k -> 2k + 1, 2k -> 2k + 2,
 # 2k + 1 -> 2k + 3. Unlike parity case, here we need to set *every* edge
@@ -222,8 +253,12 @@ while stateQueue:
 
 stateArray = np.array(sorted(graphSet), dtype = np.uint64)
 
-srcArray = np.asarray(src, dtype = np.uint32)
-tgtArray = np.asarray(tgt, dtype = np.uint32)
+for state in stateArray:
+    graphNum, orientBits = decode_orient_state(state, numEdges)
+    assert checkNSS(orientBits, graphList[graphNum]), f'NSS violation in state {state}'
+
+srcArray = np.asarray(src, dtype = np.uint64)
+tgtArray = np.asarray(tgt, dtype = np.uint64)
 edgeArray = np.asarray(edges, dtype = np.uint8)
 
 row = np.searchsorted(stateArray, srcArray)
@@ -246,15 +281,58 @@ col = col[order]
 movePermArray = np.asarray(movePerm, dtype = np.int8)[order]
 edgeArray = edgeArray[order]
 
+#-----------------------------------------------------------------------------#
+
+# TESTS
+
+numStates = len(stateArray)
+
+A = coo_matrix(
+    (np.ones(len(row), dtype=np.int64), (row, col)),
+    shape=(numStates, numStates)
+).tocsr()
+
+# Every transition should have a reverse
+assert (A.sign() != A.T.sign()).nnz == 0
+
+# MORE TESTS
+
+badTransitions = []
+
+for k in range(len(row)):
+
+    srcBits = int(stateArray[row[k]]) & edgeMask
+    tgtBits = int(stateArray[col[k]]) & edgeMask
+
+    perm = movePermArray[k]
+    srcEdge = int(edgeArray[k])
+
+    tgtEdge = abs(int(perm[srcEdge])) - 1
+
+    # Transport source orientations to target edge labels
+    permBits = permute_orient_bits(srcBits, perm, numEdges)
+
+    # Identify edges whose orientations differ
+    diff = tgtBits ^ permBits
+
+    # Only the transformed edge may differ
+    if diff not in (0, 1 << tgtEdge):
+        badTransitions.append(k)
+
+print(f'Total transitions: {len(row)}')
+print(f'Invalid transitions: {len(badTransitions)}')
+
+assert len(stateArray) - 1 <= np.iinfo(np.uint32).max
+
+#-----------------------------------------------------------------------------#
+
 # Save all information needed to reconstruct the graph
 
 np.savez_compressed(
     f'../data/V={numVert}-Pachner-graph-orient.npz',
         states = stateArray,
-        matrix_row = row,
-        matrix_col = col,
+        matrix_row = row.astype(np.uint32),
+        matrix_col = col.astype(np.uint32),
         move_perm = movePermArray,
         move_edge = edgeArray
 )
-
-#-----------------------------------------------------------------------------#
